@@ -1,0 +1,9 @@
+*.tif
+*.tfw
+*.shp
+*.dbf
+*.shx
+*.prj
+*.json
+__pycache__/
+*.pyc
