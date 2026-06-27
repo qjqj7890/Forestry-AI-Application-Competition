@@ -1,0 +1,273 @@
+<!DOCTYPE html>
+<html lang="ko">
+<head>
+<meta charset="UTF-8">
+<title>통합모델 생태통로 대시보드</title>
+<link rel="stylesheet" href="https://unpkg.com/leaflet@1.9.4/dist/leaflet.css" crossorigin="">
+<script src="https://unpkg.com/leaflet@1.9.4/dist/leaflet.js" crossorigin=""></script>
+<style>
+  :root { --bg:#f4f6f8; --sidebar:#4a3728; --accent:#d35400; --mclp:#e67e22; }
+  * { box-sizing:border-box; margin:0; padding:0; }
+  html,body { height:100%; }
+  body { font-family:"Pretendard","Malgun Gothic",sans-serif; background:var(--bg); display:flex; overflow:hidden; }
+  aside { width:400px; min-width:400px; background:var(--sidebar); color:#fff; display:flex; flex-direction:column; z-index:1000; }
+  .brand { padding:20px; border-bottom:1px solid rgba(255,255,255,.12); }
+  .brand h1 { font-size:16px; line-height:1.4; }
+  .brand p { font-size:11px; color:rgba(255,255,255,.55); margin-top:6px; line-height:1.5; }
+  .panel { padding:14px 16px; overflow-y:auto; flex:1; }
+  .card { background:rgba(255,255,255,.08); border-radius:10px; padding:12px 14px; margin-bottom:12px; font-size:12px; line-height:1.6; }
+  .card h3 { font-size:13px; color:#f5cba7; margin-bottom:8px; }
+  .stat-grid { display:grid; grid-template-columns:1fr 1fr; gap:8px; }
+  .stat { background:rgba(0,0,0,.15); border-radius:8px; padding:8px 10px; text-align:center; }
+  .stat b { display:block; font-size:18px; color:#fff; }
+  .stat span { font-size:10px; color:rgba(255,255,255,.6); }
+  .btn-row { display:flex; flex-wrap:wrap; gap:5px; margin-bottom:8px; }
+  .btn-row button {
+    padding:7px 14px; border:none; border-radius:6px; cursor:pointer;
+    font-size:11px; font-weight:bold; background:rgba(255,255,255,.12); color:#ccc; transition:background .2s;
+  }
+  .btn-row button.active { background:var(--mclp); color:#fff; }
+  .btn-row button:hover { background:rgba(255,255,255,.2); }
+  .region-tab { display:flex; gap:0; margin-bottom:12px; }
+  .region-tab button {
+    flex:1; padding:10px; border:none; cursor:pointer; font-size:13px; font-weight:bold;
+    background:rgba(255,255,255,.08); color:#aaa; transition:all .2s;
+  }
+  .region-tab button:first-child { border-radius:8px 0 0 8px; }
+  .region-tab button:last-child { border-radius:0 8px 8px 0; }
+  .region-tab button.active { background:var(--accent); color:#fff; }
+  .weights { font-size:11px; color:rgba(255,255,255,.7); line-height:1.7; }
+  table { width:100%; border-collapse:collapse; font-size:11px; }
+  th,td { padding:5px 4px; text-align:left; border-bottom:1px solid rgba(255,255,255,.08); }
+  th { color:#f5cba7; font-weight:600; }
+  tr.mclp td { color:#ffd89a; font-weight:600; }
+  tr:hover { background:rgba(255,255,255,.05); cursor:pointer; }
+  .legend { display:flex; align-items:center; gap:6px; margin-top:6px; }
+  .grad { flex:1; height:10px; border-radius:5px; background:linear-gradient(90deg,#2e7d57,#f1c40f,#c0392b); }
+  main { flex:1; position:relative; min-width:0; }
+  #map { width:100%; height:100vh; }
+  .leaflet-popup-content { font-size:12px; line-height:1.6; min-width:240px; }
+  .popup-title { font-size:14px; font-weight:bold; margin-bottom:4px; }
+  .popup-addr { color:#666; font-size:11px; margin-bottom:6px; }
+  .popup-grid { display:grid; grid-template-columns:1fr 1fr; gap:2px 12px; }
+  .popup-grid .label { color:#888; }
+  .popup-grid .val { font-weight:bold; }
+  .popup-section { color:#d35400; font-weight:bold; margin-top:6px; margin-bottom:2px; font-size:11px; border-top:1px solid #eee; padding-top:4px; }
+</style>
+</head>
+<body>
+<aside>
+  <div class="brand">
+    <h1>통합모델 생태통로 대시보드</h1>
+    <p>충남+울산 통합 엔트로피 → 지역별 추출 + MCLP</p>
+  </div>
+  <div class="panel">
+    <div class="region-tab">
+      <button id="tabUlsan" onclick="setRegion('ulsan')" class="active">울산 (12)</button>
+      <button id="tabChung" onclick="setRegion('chung')">충남 (49)</button>
+    </div>
+    <div class="card">
+      <h3>요약</h3>
+      <div class="stat-grid">
+        <div class="stat"><b id="statTotal">-</b><span>전체 클러스터</span></div>
+        <div class="stat"><b id="statMclp">-</b><span>MCLP 선정</span></div>
+        <div class="stat"><b id="statCov">-</b><span>커버 클러스터</span></div>
+        <div class="stat"><b id="statPct">-</b><span>커버율</span></div>
+      </div>
+    </div>
+    <div class="card">
+      <h3>MCDA 가중치 (엔트로피)</h3>
+      <div class="weights" id="weightsBox"></div>
+    </div>
+    <div class="card">
+      <h3>생태통로 커버 반경</h3>
+      <div class="btn-row" id="rBtns">
+        <button onclick="setR(1)">R = 1km</button>
+        <button onclick="setR(2)" class="active">R = 2km</button>
+      </div>
+      <h3>배치할 생태통로 수 (K)</h3>
+      <div class="btn-row" id="kBtns"></div>
+      <h3>지도 설정</h3>
+      <div class="btn-row">
+        <button id="satBtn" onclick="toggleSat()">위성뷰</button>
+      </div>
+      <div class="legend"><span>위험도 낮음</span><div class="grad"></div><span>높음</span></div>
+    </div>
+    <div class="card">
+      <h3>MCLP로 선정된 최종 순위</h3>
+      <table id="mclpTable">
+        <thead><tr><th>#</th><th>C</th><th>건수</th><th>위험도</th><th>차선</th></tr></thead>
+        <tbody></tbody>
+      </table>
+    </div>
+    <div class="card">
+      <h3>전체 위험도 순위</h3>
+      <table id="riskTable">
+        <thead><tr><th>순위</th><th>C</th><th>건수</th><th>위험도</th><th>차선</th></tr></thead>
+        <tbody></tbody>
+      </table>
+    </div>
+  </div>
+</aside>
+<main><div id="map"></div></main>
+<script>
+var DATA = {"ulsan": {"clusters": [{"id": 58, "cnt": 5, "lat": 35.568039, "lng": 129.299322, "addr": "울산광역시 중구 함월12길 50", "lane": 4.2, "med": 0.2, "urban": 33.33, "agri": 7.87, "forest": 55.03, "eco": 45.0, "score": 23.2, "rank": 1, "color": "#dc2d39", "region": "울산"}, {"id": 55, "cnt": 5, "lat": 35.572939, "lng": 129.219361, "addr": "울산광역시 울주군 범서읍 입암리 982-1", "lane": 3.6, "med": 0.4, "urban": 10.45, "agri": 34.82, "forest": 47.65, "eco": 35.5, "score": 21.1, "rank": 2, "color": "#cc3439", "region": "울산"}, {"id": 52, "cnt": 3, "lat": 35.558757, "lng": 129.452843, "addr": "울산 동구 주전동 379", "lane": 3.0, "med": 0.0, "urban": 13.55, "agri": 35.55, "forest": 39.6, "eco": 42.0, "score": 18.3, "rank": 3, "color": "#b63e39", "region": "울산"}, {"id": 50, "cnt": 5, "lat": 35.641683, "lng": 129.431378, "addr": "울산 북구 산하동 933", "lane": 2.6, "med": 0.0, "urban": 29.48, "agri": 19.92, "forest": 39.34, "eco": 45.0, "score": 18.2, "rank": 4, "color": "#b53e39", "region": "울산"}, {"id": 60, "cnt": 3, "lat": 35.585, "lng": 129.318139, "addr": "울산광역시 중구 약사동 149-2", "lane": 3.7, "med": 0.67, "urban": 7.43, "agri": 23.57, "forest": 58.98, "eco": 45.0, "score": 18.1, "rank": 5, "color": "#b53e39", "region": "울산"}, {"id": 49, "cnt": 5, "lat": 35.605989, "lng": 129.356756, "addr": "울산 북구 창평동 1149-3", "lane": 4.0, "med": 0.2, "urban": 13.41, "agri": 53.94, "forest": 6.92, "eco": 45.0, "score": 17.8, "rank": 6, "color": "#b24039", "region": "울산"}, {"id": 54, "cnt": 4, "lat": 35.548382, "lng": 129.146097, "addr": "울산광역시 울주군 삼남읍 신화리 1527-56", "lane": 2.0, "med": 0.0, "urban": 23.88, "agri": 24.92, "forest": 41.59, "eco": 45.0, "score": 16.1, "rank": 7, "color": "#a54539", "region": "울산"}, {"id": 57, "cnt": 3, "lat": 35.536741, "lng": 129.421371, "addr": "울산광역시 동구 서부동 599", "lane": 2.0, "med": 0.0, "urban": 29.79, "agri": 13.07, "forest": 54.85, "eco": 43.9, "score": 15.5, "rank": 8, "color": "#a04839", "region": "울산"}, {"id": 59, "cnt": 3, "lat": 35.411148, "lng": 129.272259, "addr": "울산 울주군 온양읍 운화리 311-1", "lane": 3.7, "med": 0.67, "urban": 21.84, "agri": 20.44, "forest": 46.26, "eco": 45.0, "score": 13.6, "rank": 9, "color": "#924e39", "region": "울산"}, {"id": 56, "cnt": 3, "lat": 35.614702, "lng": 129.445723, "addr": "울산광역시 북구 동해안로 1466", "lane": 1.7, "med": 0.0, "urban": 29.33, "agri": 20.59, "forest": 38.09, "eco": 45.0, "score": 11.5, "rank": 10, "color": "#825639", "region": "울산"}, {"id": 51, "cnt": 3, "lat": 35.541889, "lng": 129.294407, "addr": "울산 남구 무거동 1280", "lane": 1.0, "med": 0.0, "urban": 34.04, "agri": 0.0, "forest": 39.08, "eco": 32.6, "score": 4.6, "rank": 11, "color": "#4c6e39", "region": "울산"}, {"id": 53, "cnt": 3, "lat": 35.583935, "lng": 129.355056, "addr": "울산광역시 북구 화봉동 1300-36", "lane": 2.3, "med": 0.0, "urban": 74.19, "agri": 12.13, "forest": 2.98, "eco": 0.0, "score": 0.6, "rank": 12, "color": "#2e7d39", "region": "울산"}], "scenarios": {"R1K3": {"R": 1.0, "K": 3, "selected": [58, 55, 50], "coverage": 34.26, "covCount": 3, "totalCount": 12}, "R1K5": {"R": 1.0, "K": 5, "selected": [58, 55, 50, 60, 52], "coverage": 54.54, "covCount": 5, "totalCount": 12}, "R1K7": {"R": 1.0, "K": 7, "selected": [58, 55, 50, 60, 52, 49, 54], "coverage": 73.61, "covCount": 7, "totalCount": 12}, "R2K3": {"R": 2.0, "K": 3, "selected": [58, 55, 50], "coverage": 34.26, "covCount": 3, "totalCount": 12}, "R2K5": {"R": 2.0, "K": 5, "selected": [58, 55, 50, 60, 52], "coverage": 54.54, "covCount": 5, "totalCount": 12}, "R2K7": {"R": 2.0, "K": 7, "selected": [58, 55, 50, 60, 52, 49, 54], "coverage": 73.61, "covCount": 7, "totalCount": 12}}, "center": [35.55, 129.3], "zoom": 11, "kValues": [3, 5, 7]}, "chung": {"clusters": [{"id": 6, "cnt": 47, "lat": 36.743768, "lng": 126.998219, "addr": "충청남도 아산시 초사동 276", "lane": 2.8, "med": 0.19, "urban": 6.82, "agri": 48.78, "forest": 36.1, "eco": 44.4, "score": 100.0, "rank": 1, "color": "#dc2d39", "region": "충남"}, {"id": 13, "cnt": 12, "lat": 36.848901, "lng": 127.026898, "addr": "충청남도 아산시 음봉면 삼거리 171-7", "lane": 3.7, "med": 0.5, "urban": 5.62, "agri": 25.56, "forest": 60.27, "eco": 45.0, "score": 37.3, "rank": 2, "color": "#6e5f39", "region": "충남"}, {"id": 8, "cnt": 14, "lat": 36.818875, "lng": 126.975312, "addr": "충청남도 아산시 염치읍 서원리 산 37-2", "lane": 3.6, "med": 0.5, "urban": 15.33, "agri": 40.04, "forest": 33.22, "eco": 43.5, "score": 35.0, "rank": 3, "color": "#6a6039", "region": "충남"}, {"id": 33, "cnt": 14, "lat": 36.662994, "lng": 126.773506, "addr": "충청남도 예산군 오가면 신장리 884-21", "lane": 3.0, "med": 0.5, "urban": 7.66, "agri": 66.15, "forest": 21.05, "eco": 45.0, "score": 34.5, "rank": 4, "color": "#696139", "region": "충남"}, {"id": 17, "cnt": 16, "lat": 36.795059, "lng": 127.096111, "addr": "충청남도 아산시 배방읍 휴대리 337", "lane": 2.4, "med": 0.06, "urban": 35.06, "agri": 37.1, "forest": 16.14, "eco": 45.0, "score": 33.8, "rank": 5, "color": "#686239", "region": "충남"}, {"id": 11, "cnt": 12, "lat": 36.772435, "lng": 126.983986, "addr": "충청남도 아산시 방축동 428-13", "lane": 2.8, "med": 0.17, "urban": 13.34, "agri": 22.75, "forest": 38.38, "eco": 44.1, "score": 31.2, "rank": 6, "color": "#646439", "region": "충남"}, {"id": 14, "cnt": 8, "lat": 36.724212, "lng": 126.964927, "addr": "충청남도 아산시 송악면 동화리 667-4", "lane": 2.0, "med": 0.0, "urban": 0.33, "agri": 12.43, "forest": 81.25, "eco": 25.3, "score": 30.2, "rank": 7, "color": "#626439", "region": "충남"}, {"id": 9, "cnt": 6, "lat": 36.852824, "lng": 126.992148, "addr": "충청남도 아산시 음봉면 신수리 278-3", "lane": 2.7, "med": 0.0, "urban": 4.9, "agri": 8.59, "forest": 75.83, "eco": 45.0, "score": 29.5, "rank": 8, "color": "#616539", "region": "충남"}, {"id": 18, "cnt": 5, "lat": 36.741755, "lng": 127.052372, "addr": "충청남도 아산시 배방읍 신흥리 395", "lane": 2.2, "med": 0.0, "urban": 1.49, "agri": 28.87, "forest": 67.28, "eco": 45.0, "score": 27.0, "rank": 9, "color": "#5c6739", "region": "충남"}, {"id": 10, "cnt": 7, "lat": 36.720242, "lng": 126.924329, "addr": "충청남도 아산시 도고면 화천리 209-5", "lane": 2.1, "med": 0.0, "urban": 2.95, "agri": 56.25, "forest": 39.03, "eco": 45.0, "score": 26.9, "rank": 10, "color": "#5c6739", "region": "충남"}, {"id": 42, "cnt": 13, "lat": 36.51563, "lng": 126.334483, "addr": "충청남도 태안군 안면읍 승언리 1350-53", "lane": 1.8, "med": 0.0, "urban": 6.28, "agri": 29.9, "forest": 29.53, "eco": 19.6, "score": 26.9, "rank": 11, "color": "#5c6739", "region": "충남"}, {"id": 35, "cnt": 8, "lat": 36.735702, "lng": 126.807201, "addr": "충청남도 예산군 신암면 종경리 275-3", "lane": 1.8, "med": 0.0, "urban": 1.96, "agri": 72.95, "forest": 25.09, "eco": 45.0, "score": 26.7, "rank": 12, "color": "#5c6739", "region": "충남"}, {"id": 15, "cnt": 10, "lat": 36.800861, "lng": 127.018139, "addr": "충청남도 아산시 염치읍 백암리 483-1", "lane": 2.6, "med": 0.2, "urban": 4.13, "agri": 67.63, "forest": 10.73, "eco": 44.2, "score": 26.3, "rank": 13, "color": "#5b6739", "region": "충남"}, {"id": 21, "cnt": 7, "lat": 36.76246, "lng": 127.080139, "addr": "충청남도 아산시 배방읍 회룡리 175-2", "lane": 2.3, "med": 0.0, "urban": 7.33, "agri": 48.93, "forest": 32.44, "eco": 45.0, "score": 24.6, "rank": 14, "color": "#586939", "region": "충남"}, {"id": 31, "cnt": 6, "lat": 36.605505, "lng": 126.879949, "addr": "충청남도 예산군 신양면 신양리 989", "lane": 4.7, "med": 1.0, "urban": 1.57, "agri": 41.95, "forest": 51.77, "eco": 44.2, "score": 24.5, "rank": 15, "color": "#586939", "region": "충남"}, {"id": 44, "cnt": 3, "lat": 36.773806, "lng": 126.166065, "addr": "충청남도 태안군 소원면 송현리 828-1", "lane": 5.0, "med": 0.67, "urban": 1.91, "agri": 42.36, "forest": 55.58, "eco": 45.0, "score": 24.1, "rank": 16, "color": "#576939", "region": "충남"}, {"id": 26, "cnt": 3, "lat": 36.689842, "lng": 126.990093, "addr": "충청남도 아산시 송악면 송학리 28-1", "lane": 1.7, "med": 0.0, "urban": 0.92, "agri": 21.52, "forest": 76.72, "eco": 45.0, "score": 23.2, "rank": 17, "color": "#566a39", "region": "충남"}, {"id": 7, "cnt": 8, "lat": 36.795764, "lng": 127.064597, "addr": "충청남도 아산시 탕정면 명암리 956", "lane": 3.4, "med": 0.25, "urban": 20.99, "agri": 42.49, "forest": 21.85, "eco": 45.0, "score": 22.9, "rank": 18, "color": "#556a39", "region": "충남"}, {"id": 19, "cnt": 8, "lat": 36.866681, "lng": 126.87641, "addr": "충청남도 아산시 인주면 관암리 103-4", "lane": 2.9, "med": 0.12, "urban": 11.51, "agri": 69.05, "forest": 5.63, "eco": 45.0, "score": 22.8, "rank": 19, "color": "#556a39", "region": "충남"}, {"id": 28, "cnt": 6, "lat": 36.749301, "lng": 126.924514, "addr": "충청남도 아산시 도고면 석당리 143", "lane": 1.7, "med": 0.0, "urban": 0.98, "agri": 29.18, "forest": 57.59, "eco": 29.8, "score": 22.5, "rank": 20, "color": "#556a39", "region": "충남"}, {"id": 25, "cnt": 9, "lat": 36.779636, "lng": 126.940352, "addr": "충청남도 아산시 신창면 읍내리 668-2", "lane": 3.7, "med": 0.11, "urban": 30.94, "agri": 28.21, "forest": 25.47, "eco": 22.8, "score": 21.9, "rank": 21, "color": "#546b39", "region": "충남"}, {"id": 24, "cnt": 6, "lat": 36.763, "lng": 126.949435, "addr": "충청남도 아산시 신창면 창암리 326-23", "lane": 1.7, "med": 0.17, "urban": 3.51, "agri": 56.3, "forest": 33.73, "eco": 45.0, "score": 20.9, "rank": 22, "color": "#526c39", "region": "충남"}, {"id": 1, "cnt": 6, "lat": 36.754148, "lng": 126.893324, "addr": "충남 아산시 도고면 금산리 1-10", "lane": 3.7, "med": 0.5, "urban": 5.1, "agri": 61.38, "forest": 20.51, "eco": 43.6, "score": 20.7, "rank": 23, "color": "#516c39", "region": "충남"}, {"id": 29, "cnt": 7, "lat": 36.797687, "lng": 126.916686, "addr": "충청남도 아산시 신창면 오목리 245-2", "lane": 2.3, "med": 0.29, "urban": 7.32, "agri": 53.34, "forest": 25.11, "eco": 43.7, "score": 20.3, "rank": 24, "color": "#516c39", "region": "충남"}, {"id": 23, "cnt": 4, "lat": 36.852118, "lng": 126.963222, "addr": "충청남도 아산시 영인면 아산리 7-5", "lane": 3.0, "med": 0.5, "urban": 6.69, "agri": 11.5, "forest": 68.25, "eco": 39.8, "score": 19.4, "rank": 25, "color": "#4f6d39", "region": "충남"}, {"id": 3, "cnt": 4, "lat": 36.219854, "lng": 127.218743, "addr": "충청남도 논산시 연산면 연산리 338", "lane": 3.5, "med": 0.25, "urban": 19.06, "agri": 25.36, "forest": 42.92, "eco": 44.8, "score": 18.8, "rank": 26, "color": "#4e6d39", "region": "충남"}, {"id": 32, "cnt": 3, "lat": 36.677102, "lng": 126.865639, "addr": "충청남도 예산군 예산읍 향천리 263-4", "lane": 4.3, "med": 0.67, "urban": 9.31, "agri": 32.27, "forest": 45.81, "eco": 43.5, "score": 17.4, "rank": 27, "color": "#4c6f39", "region": "충남"}, {"id": 47, "cnt": 5, "lat": 36.514417, "lng": 126.352917, "addr": "충청남도 태안군 안면읍 승언리 339-429", "lane": 1.0, "med": 0.0, "urban": 3.1, "agri": 21.9, "forest": 49.89, "eco": 31.6, "score": 15.8, "rank": 28, "color": "#497039", "region": "충남"}, {"id": 16, "cnt": 3, "lat": 36.761574, "lng": 126.915787, "addr": "충청남도 아산시 도고면 와산리 산 70-9", "lane": 2.7, "med": 0.33, "urban": 2.6, "agri": 33.92, "forest": 43.23, "eco": 42.0, "score": 15.6, "rank": 29, "color": "#497039", "region": "충남"}, {"id": 34, "cnt": 3, "lat": 36.685519, "lng": 126.661824, "addr": "충청남도 예산군 덕산면 시량리 산 45-2", "lane": 4.0, "med": 1.0, "urban": 1.98, "agri": 21.92, "forest": 59.87, "eco": 40.9, "score": 15.6, "rank": 30, "color": "#497039", "region": "충남"}, {"id": 46, "cnt": 3, "lat": 36.645704, "lng": 126.307935, "addr": "충청남도 태안군 남면 양잠리 1225-15", "lane": 3.7, "med": 0.67, "urban": 4.7, "agri": 41.63, "forest": 42.02, "eco": 39.0, "score": 15.5, "rank": 31, "color": "#487039", "region": "충남"}, {"id": 5, "cnt": 5, "lat": 36.072689, "lng": 126.681811, "addr": "충청남도 서천군 서천읍 남산리 368-2", "lane": 2.0, "med": 0.0, "urban": 15.96, "agri": 74.06, "forest": 0.39, "eco": 0.0, "score": 14.7, "rank": 32, "color": "#477139", "region": "충남"}, {"id": 40, "cnt": 3, "lat": 36.758166, "lng": 126.816157, "addr": "충청남도 예산군 신암면 신종리 332-3", "lane": 2.7, "med": 0.33, "urban": 2.79, "agri": 71.41, "forest": 15.92, "eco": 45.0, "score": 14.3, "rank": 33, "color": "#467139", "region": "충남"}, {"id": 45, "cnt": 3, "lat": 36.753407, "lng": 126.322546, "addr": "충청남도 태안군 태안읍 평천리 1442", "lane": 4.0, "med": 0.33, "urban": 11.57, "agri": 70.68, "forest": 2.98, "eco": 0.0, "score": 14.2, "rank": 34, "color": "#467139", "region": "충남"}, {"id": 41, "cnt": 4, "lat": 36.689805, "lng": 126.840014, "addr": "충청남도 예산군 예산읍 산성리 105-7", "lane": 3.0, "med": 0.5, "urban": 21.86, "agri": 48.73, "forest": 26.91, "eco": 44.1, "score": 13.9, "rank": 35, "color": "#467139", "region": "충남"}, {"id": 36, "cnt": 3, "lat": 36.686037, "lng": 126.780611, "addr": "충청남도 예산군 오가면 좌방리 산 30-5", "lane": 3.7, "med": 0.67, "urban": 3.37, "agri": 89.71, "forest": 4.28, "eco": 45.0, "score": 13.6, "rank": 36, "color": "#457239", "region": "충남"}, {"id": 48, "cnt": 3, "lat": 36.599787, "lng": 126.323778, "addr": "충청남도 태안군 남면 신온리 산 35-4", "lane": 3.3, "med": 0.67, "urban": 6.18, "agri": 38.85, "forest": 35.29, "eco": 45.0, "score": 13.1, "rank": 37, "color": "#447239", "region": "충남"}, {"id": 30, "cnt": 3, "lat": 36.783713, "lng": 126.866083, "addr": "충남 아산시 선장면 군덕리 30-8", "lane": 2.3, "med": 0.0, "urban": 13.42, "agri": 52.1, "forest": 14.34, "eco": 45.0, "score": 12.5, "rank": 38, "color": "#437239", "region": "충남"}, {"id": 37, "cnt": 4, "lat": 36.710646, "lng": 126.833437, "addr": "충청남도 예산군 예산읍 창소리 590-3", "lane": 4.2, "med": 1.0, "urban": 15.03, "agri": 65.46, "forest": 6.88, "eco": 45.0, "score": 10.4, "rank": 39, "color": "#407439", "region": "충남"}, {"id": 22, "cnt": 4, "lat": 36.879542, "lng": 126.992583, "addr": "충청남도 아산시 영인면 성내리 457-2", "lane": 1.5, "med": 0.0, "urban": 2.6, "agri": 42.64, "forest": 28.31, "eco": 15.5, "score": 10.2, "rank": 40, "color": "#3f7439", "region": "충남"}, {"id": 0, "cnt": 3, "lat": 36.449639, "lng": 127.175917, "addr": "충청남도 공주시 장기면 석장리 501", "lane": 4.0, "med": 0.67, "urban": 0.99, "agri": 9.37, "forest": 46.99, "eco": 18.3, "score": 10.1, "rank": 41, "color": "#3f7439", "region": "충남"}, {"id": 12, "cnt": 4, "lat": 36.849347, "lng": 126.879278, "addr": "충청남도 아산시 인주면 문방리 산52", "lane": 2.5, "med": 0.25, "urban": 32.16, "agri": 26.12, "forest": 21.28, "eco": 45.0, "score": 9.7, "rank": 42, "color": "#3e7539", "region": "충남"}, {"id": 2, "cnt": 6, "lat": 36.182704, "lng": 127.09688, "addr": "충청남도 논산시 내동 435-9", "lane": 2.8, "med": 0.5, "urban": 42.09, "agri": 40.62, "forest": 5.2, "eco": 45.0, "score": 9.3, "rank": 43, "color": "#3e7539", "region": "충남"}, {"id": 43, "cnt": 3, "lat": 36.745352, "lng": 126.296454, "addr": "충청남도 태안군 태안읍 남문리 74", "lane": 4.0, "med": 0.67, "urban": 36.84, "agri": 31.42, "forest": 23.22, "eco": 45.0, "score": 9.3, "rank": 44, "color": "#3e7539", "region": "충남"}, {"id": 27, "cnt": 3, "lat": 36.83137, "lng": 127.093444, "addr": "충청남도 아산시 음봉면 산동리 429-11", "lane": 1.3, "med": 0.0, "urban": 24.72, "agri": 52.09, "forest": 11.73, "eco": 45.0, "score": 8.2, "rank": 45, "color": "#3c7639", "region": "충남"}, {"id": 38, "cnt": 3, "lat": 36.68687, "lng": 126.817139, "addr": "충청남도 예산군 오가면 신원리 541", "lane": 2.3, "med": 0.33, "urban": 19.68, "agri": 61.25, "forest": 3.48, "eco": 45.0, "score": 7.5, "rank": 46, "color": "#3b7639", "region": "충남"}, {"id": 39, "cnt": 4, "lat": 36.663743, "lng": 126.673535, "addr": "충청남도 예산군 삽교읍 목리 768", "lane": 4.5, "med": 0.5, "urban": 24.18, "agri": 15.82, "forest": 2.64, "eco": 0.0, "score": 7.5, "rank": 47, "color": "#3b7739", "region": "충남"}, {"id": 20, "cnt": 6, "lat": 36.786912, "lng": 127.003301, "addr": "충청남도 아산시 온천동 73-2", "lane": 2.7, "med": 0.33, "urban": 77.49, "agri": 13.95, "forest": 1.05, "eco": 45.0, "score": 3.9, "rank": 48, "color": "#347939", "region": "충남"}, {"id": 4, "cnt": 3, "lat": 36.210111, "lng": 127.082926, "addr": "충청남도 논산시 광석면 산동리 65-3", "lane": 3.3, "med": 0.67, "urban": 57.73, "agri": 29.18, "forest": 0.92, "eco": 45.0, "score": 0.0, "rank": 49, "color": "#2e7d39", "region": "충남"}], "scenarios": {"R1K3": {"R": 1.0, "K": 3, "selected": [6, 13, 8], "coverage": 16.98, "covCount": 3, "totalCount": 49}, "R1K5": {"R": 1.0, "K": 5, "selected": [6, 13, 8, 33, 17], "coverage": 23.7, "covCount": 5, "totalCount": 49}, "R1K7": {"R": 1.0, "K": 7, "selected": [6, 13, 8, 33, 17, 11, 14], "coverage": 29.83, "covCount": 7, "totalCount": 49}, "R1K10": {"R": 1.0, "K": 10, "selected": [6, 13, 8, 33, 17, 11, 14, 9, 42, 18], "coverage": 38.17, "covCount": 10, "totalCount": 49}, "R2K3": {"R": 2.0, "K": 3, "selected": [6, 42, 28], "coverage": 18.09, "covCount": 5, "totalCount": 49}, "R2K5": {"R": 2.0, "K": 5, "selected": [6, 42, 28, 13, 8], "coverage": 25.22, "covCount": 7, "totalCount": 49}, "R2K7": {"R": 2.0, "K": 7, "selected": [6, 42, 28, 13, 8, 33, 17], "coverage": 31.94, "covCount": 9, "totalCount": 49}, "R2K10": {"R": 2.0, "K": 10, "selected": [6, 42, 28, 13, 8, 33, 17, 19, 11, 14], "coverage": 41.26, "covCount": 13, "totalCount": 49}}, "center": [36.65, 126.85], "zoom": 10, "kValues": [3, 5, 7, 10]}};
+var WEIGHTS = {
+  ulsan: "발생건수 56.4% | 산림지 14.2% | 농경지 8.6% | 차선수 8.1%<br>중앙분리대 설치율 6.5% | 서식적합도 3.2% | 시가지 2.9%",
+  chung: "발생건수 56.4% | 산림지 14.2% | 농경지 8.6% | 차선수 8.1%<br>중앙분리대 설치율 6.5% | 서식적합도 3.2% | 시가지 2.9%"
+};
+var map, markers={}, coverLayers=[];
+var osmLayer, satLayer, isSat=false;
+var curRegion='ulsan', curR=2, curK=5;
+
+function initMap() {
+  map = L.map('map').setView([35.55, 129.3], 11);
+  osmLayer = L.tileLayer('https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png', {
+    maxZoom:18, attribution:'&copy; OpenStreetMap'
+  });
+  satLayer = L.tileLayer('https://server.arcgisonline.com/ArcGIS/rest/services/World_Imagery/MapServer/tile/{z}/{y}/{x}', {
+    maxZoom:18, attribution:'&copy; Esri'
+  });
+  osmLayer.addTo(map);
+  setRegion('ulsan');
+}
+
+function makePopup(c) {
+  return '<div class="popup-title">C'+c.id+' ['+c.region+']</div>'
+    +'<div class="popup-addr">'+c.addr+'</div>'
+    +'<div class="popup-grid">'
+    +'<span class="label">위험도 순위</span><span class="val">'+c.rank+'위</span>'
+    +'<span class="label">발생건수</span><span class="val">'+c.cnt+'건</span>'
+    +'<span class="label">위험도</span><span class="val">'+c.score+'</span>'
+    +'<span class="label">평균 차선수</span><span class="val">'+c.lane+'</span>'
+    +'<span class="label">중앙분리대 설치율</span><span class="val">'+(c.med*100).toFixed(0)+'%</span>'
+    +'</div>'
+    +'<div class="popup-section">토지피복도</div>'
+    +'<div class="popup-grid">'
+    +'<span class="label">시가지</span><span class="val">'+c.urban+'%</span>'
+    +'<span class="label">농경지</span><span class="val">'+c.agri+'%</span>'
+    +'<span class="label">산림지</span><span class="val">'+c.forest+'%</span>'
+    +'</div>'
+    +'<div class="popup-section">생태자연도</div>'
+    +'<div class="popup-grid">'
+    +'<span class="label">고라니 서식적합도</span><span class="val">'+c.eco+'</span>'
+    +'</div>';
+}
+
+function clearAll() {
+  coverLayers.forEach(function(l){map.removeLayer(l);});
+  coverLayers=[];
+  Object.values(markers).forEach(function(m){map.removeLayer(m);});
+  markers={};
+}
+
+function setRegion(region) {
+  curRegion=region;
+  clearAll();
+
+  document.getElementById('tabUlsan').classList.toggle('active', region==='ulsan');
+  document.getElementById('tabChung').classList.toggle('active', region==='chung');
+  document.getElementById('weightsBox').innerHTML = WEIGHTS[region];
+
+  var rd = DATA[region];
+  document.getElementById('statTotal').textContent = rd.clusters.length;
+
+  // K 버튼 재생성
+  var kBox = document.getElementById('kBtns');
+  kBox.innerHTML = '';
+  rd.kValues.forEach(function(k) {
+    var btn = document.createElement('button');
+    btn.textContent = 'K='+k;
+    btn.onclick = function(){ setK(k); };
+    kBox.appendChild(btn);
+  });
+  curK = rd.kValues[1] || rd.kValues[0];
+
+  // 마커 생성
+  rd.clusters.forEach(function(c) {
+    var m = L.circleMarker([c.lat, c.lng], {
+      radius: 7+Math.sqrt(c.cnt)*3, color:'#fff', weight:1.5,
+      fillColor:c.color, fillOpacity:0.85
+    });
+    m.bindPopup(makePopup(c));
+    m.addTo(map);
+    markers[c.id] = m;
+  });
+
+  // 위험도 테이블
+  var rBody = document.querySelector('#riskTable tbody');
+  rBody.innerHTML = '';
+  rd.clusters.slice().sort(function(a,b){return a.rank-b.rank;}).forEach(function(c) {
+    var tr = document.createElement('tr');
+    tr.innerHTML = '<td>'+c.rank+'</td><td>C'+c.id+'</td><td>'+c.cnt+'</td><td>'+c.score+'</td><td>'+c.lane+'</td>';
+    tr.onclick = function(){map.setView([c.lat,c.lng],13);markers[c.id].openPopup();};
+    rBody.appendChild(tr);
+  });
+
+  map.setView(rd.center, rd.zoom);
+  render();
+}
+
+function render() {
+  coverLayers.forEach(function(l){map.removeLayer(l);});
+  coverLayers=[];
+  Object.values(markers).forEach(function(m){m.setStyle({color:'#fff',weight:1.5});});
+
+  var rd = DATA[curRegion];
+  var key = 'R'+curR+'K'+curK;
+  var s = rd.scenarios[key];
+  if(!s) return;
+
+  document.getElementById('statMclp').textContent = s.K;
+  document.getElementById('statCov').textContent = s.covCount+'/'+s.totalCount;
+  document.getElementById('statPct').textContent = s.coverage+'%';
+
+  document.querySelectorAll('#rBtns button').forEach(function(b){
+    b.classList.toggle('active', b.textContent.indexOf(curR+'km')>=0);
+  });
+  document.querySelectorAll('#kBtns button').forEach(function(b){
+    b.classList.toggle('active', b.textContent==='K='+curK);
+  });
+
+  s.selected.forEach(function(id) {
+    if(markers[id]) {
+      markers[id].setStyle({color:'#e67e22',weight:3});
+      markers[id].bringToFront();
+      var c = rd.clusters.find(function(x){return x.id===id;});
+      if(c) {
+        var circle = L.circle([c.lat,c.lng],{
+          radius:s.R*1000, color:'#e67e22', weight:2,
+          dashArray:'8 6', fillColor:'#e67e22', fillOpacity:0.08,
+          interactive:false
+        }).addTo(map);
+        coverLayers.push(circle);
+      }
+    }
+  });
+
+  var mBody = document.querySelector('#mclpTable tbody');
+  mBody.innerHTML = '';
+  s.selected.forEach(function(id,i) {
+    var c = rd.clusters.find(function(x){return x.id===id;});
+    if(!c) return;
+    var tr = document.createElement('tr');
+    tr.className = 'mclp';
+    tr.innerHTML = '<td>'+(i+1)+'</td><td>C'+c.id+'</td><td>'+c.cnt+'</td><td>'+c.score+'</td><td>'+c.lane+'</td>';
+    tr.onclick = function(){map.setView([c.lat,c.lng],13);markers[c.id].openPopup();};
+    mBody.appendChild(tr);
+  });
+}
+
+function setR(r){curR=r;render();}
+function setK(k){curK=k;render();}
+function toggleSat(){
+  if(isSat){map.removeLayer(satLayer);osmLayer.addTo(map);}
+  else{map.removeLayer(osmLayer);satLayer.addTo(map);}
+  isSat=!isSat;
+  document.getElementById('satBtn').classList.toggle('active',isSat);
+}
+
+initMap();
+</script>
+</body>
+</html>
